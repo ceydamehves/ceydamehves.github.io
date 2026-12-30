@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <!-- The page may talk to GitHub only, so the access key cannot be sent anywhere else. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com; form-action 'none'; base-uri 'none'">
+  <title>Ürün bağlantıları</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #F4F1EA; color: #25302A; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }
+    h1 { font-size: 26px; line-height: 1.25; margin: 0 0 4px; }
+    p { margin: 0; color: #5F685F; }
+    .card { background: #fff; border: 1px solid #E4DED2; border-radius: 16px; padding: 16px; margin-top: 12px; }
+    label { display: block; font-weight: 600; margin-bottom: 8px; }
+    .row { display: flex; gap: 8px; }
+    input[type=url], input[type=password] { flex: 1; min-width: 0; height: 46px; padding: 0 12px; font: inherit; font-size: 16px; border: 1px solid #CFC8B8; border-radius: 12px; background: #fff; color: inherit; }
+    input[aria-invalid=true] { border-color: #A93B3B; }
+    button { height: 46px; padding: 0 16px; font: inherit; font-weight: 600; border-radius: 12px; border: 1px solid #517361; background: #fff; color: #517361; cursor: pointer; }
+    button.main { width: 100%; margin-top: 16px; background: #517361; color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    :focus-visible { outline: 3px solid #C47F5E; outline-offset: 2px; }
+    .error { color: #A93B3B; font-size: 14px; margin-top: 6px; }
+    .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 12px 0 0; }
+    #status { position: sticky; bottom: 12px; margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: #E3EBE5; color: #25302A; box-shadow: 0 4px 16px rgba(37,48,42,.15); }
+    #status.bad { background: #F8E4E4; color: #7d2525; }
+    ol { padding-left: 20px; margin: 8px 0 0; color: #5F685F; }
+    summary { cursor: pointer; font-weight: 600; }
+    a { color: #415C4E; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Ürün bağlantıları</h1>
+  <p>Güzellik ve Bakım uygulamasındaki alışveriş bağlantıları. Boş bıraktığınız ürünün düğmesi uygulamada görünmez.</p>
+
+  <form id="login" class="card" hidden>
+    <label for="token">GitHub erişim anahtarı</label>
+    <div class="row">
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+      <button type="submit">Giriş</button>
+    </div>
+    <label class="check"><input id="remember" type="checkbox" checked> Bu cihazda hatırla</label>
+    <details style="margin-top:16px">
+      <summary>Anahtarı nasıl alırım?</summary>
+      <ol>
+        <li><a href="https://github.com/settings/personal-access-tokens/new?name=Urun-baglantilari&amp;expires_in=365&amp;contents=write" target="_blank" rel="noopener noreferrer">GitHub'da yeni anahtar sayfasını</a> açın.</li>
+        <li><b>Repository access</b>: <b>Only select repositories</b> seçin ve yalnızca <b>ceydamehves.github.io</b> deposunu işaretleyin.</li>
+        <li><b>Permissions</b>: <b>Contents</b> için <b>Read and write</b> seçili olsun.</li>
+        <li><b>Generate token</b> düğmesine basın, çıkan anahtarı kopyalayıp yukarıya yapıştırın.</li>
+      </ol>
+    </details>
+  </form>
+
+  <form id="editor" hidden novalidate>
+    <div id="fields"></div>
+    <button id="save" class="main" type="submit">Kaydet</button>
+    <button id="logout" type="button" style="margin-top:12px;border-color:transparent;background:transparent">Bu cihazdan çıkış yap</button>
+  </form>
+
+  <div id="status" role="status" hidden></div>
+</main>
+<script>
+  "use strict";
+  const API = "https://api.github.com/repos/ceydamehves/ceydamehves.github.io/contents/beautyncare/links.json";
+  const PRODUCTS = [
+    ["dry-gentle-cleanser", "Nazik yüz temizleyici"],
+    ["dry-barrier-moisturizer", "Bariyer destekli nemlendirici"],
+    ["oily-light-moisturizer", "Hafif jel nemlendirici"],
+    ["oily-clay-mask", "Kil bazlı haftalık maske"],
+    ["sensitive-sunscreen", "Günlük güneş koruyucu"],
+  ];
+  const KEY = "beautyncare-admin-token";
+  const $ = (id) => document.getElementById(id);
+  let token = sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || "";
+  let current = null; // { sha, data }
+
+  function status(text, bad) {
+    $("status").textContent = text;
+    $("status").className = bad ? "bad" : "";
+    $("status").hidden = !text;
+  }
+
+  async function github(options) {
+    let response;
+    try {
+      response = await fetch(API + (options ? "" : "?ref=main"), {
+        ...options,
+        cache: "no-store",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: "Bearer " + token,
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+    } catch {
+      throw new Error("GitHub'a ulaşılamadı. İnternet bağlantınızı kontrol edin.");
+    }
+    if (response.ok) return response.json();
+    const messages = {
+      401: "Anahtar geçersiz veya süresi dolmuş. Yeni bir anahtar alın.",
+      403: "Bu anahtarın yazma izni yok. Contents izni \"Read and write\" olmalı.",
+      404: "Bu anahtar ceydamehves.github.io deposunu göremiyor.",
+      409: "Bağlantılar bu sırada başka yerden değişti. Sayfayı yenileyip tekrar deneyin.",
+    };
+    const error = new Error(messages[response.status] || "GitHub hatası: " + response.status);
+    error.status = response.status;
+    throw error;
+  }
+
+  function buildFields() {
+    for (const [id, title] of PRODUCTS) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const label = document.createElement("label");
+      label.htmlFor = id;
+      label.textContent = title;
+      const row = document.createElement("div");
+      row.className = "row";
+      const input = document.createElement("input");
+      input.type = "url";
+      input.id = id;
+      input.placeholder = "Boş (düğme görünmez)";
+      input.setAttribute("aria-describedby", id + "-error");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = "Aç";
+      open.setAttribute("aria-label", title + " bağlantısını aç");
+      const error = document.createElement("div");
+      error.className = "error";
+      error.id = id + "-error";
+      const update = () => { open.disabled = !normalize(input.value); };
+      input.addEventListener("input", () => { error.textContent = ""; input.removeAttribute("aria-invalid"); update(); });
+      open.addEventListener("click", () => window.open(normalize(input.value), "_blank", "noopener,noreferrer"));
+      row.append(input, open);
+      card.append(label, row, error);
+      $("fields").append(card);
+    }
+  }
+
+  // Returns the link, "" for an empty field, or null when it is not a valid https link.
+  function normalize(value) {
+    const text = value.trim();
+    if (!text) return "";
+    try {
+      const url = new URL(text);
+      return url.protocol === "https:" && url.hostname.includes(".") && !/\s/.test(text) ? text : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function load() {
+    const file = await github();
+    const bytes = Uint8Array.from(atob(file.content.replace(/\s/g, "")), (c) => c.charCodeAt(0));
+    current = { sha: file.sha, data: JSON.parse(new TextDecoder().decode(bytes)) };
+    for (const [id] of PRODUCTS) {
+      $(id).value = (current.data.products || {})[id] || "";
+      $(id).dispatchEvent(new Event("input"));
+    }
+    $("login").hidden = true;
+    $("editor").hidden = false;
+  }
+
+  function forget() {
+    token = "";
+    sessionStorage.removeItem(KEY);
+    localStorage.removeItem(KEY);
+    $("token").value = "";
+    $("editor").hidden = true;
+    $("login").hidden = false;
+  }
+
+  async function start() {
+    status("Yükleniyor…");
+    try {
+      await load();
+      status("");
+    } catch (error) {
+      if (error.status === 401) forget();
+      else if (!current) $("login").hidden = false;
+      status(error.message, true);
+    }
+  }
+
+  $("login").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    token = $("token").value.trim();
+    if (!token) return;
+    await start();
+    if (current && token) ($("remember").checked ? localStorage : sessionStorage).setItem(KEY, token);
+  });
+
+  $("editor").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const products = { ...current.data.products };
+    let firstBad = null;
+    for (const [id] of PRODUCTS) {
+      const link = normalize($(id).value);
+      if (link === null) {
+        $(id).setAttribute("aria-invalid", "true");
+        $(id + "-error").textContent = "Bağlantı https:// ile başlamalı.";
+        firstBad = firstBad || $(id);
+      } else {
+        products[id] = link;
+      }
+    }
+    if (firstBad) {
+      firstBad.focus();
+      status("Kaydedilmedi. İşaretli alanı düzeltin.", true);
+      return;
+    }
+    const data = { ...current.data, products };
+    const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + "\n");
+    $("save").disabled = true;
+    status("Kaydediliyor…");
+    try {
+      const result = await github({
+        method: "PUT",
+        body: JSON.stringify({
+          message: "Update product links",
+          content: btoa(String.fromCharCode(...bytes)),
+          sha: current.sha,
+          branch: "main",
+        }),
+      });
+      current = { sha: result.content.sha, data };
+      status("Kaydedildi. Uygulamada görünmesi 10-15 dakika sürebilir.");
+    } catch (error) {
+      if (error.status === 401) forget();
+      status(error.message, true);
+    } finally {
+      $("save").disabled = false;
+    }
+  });
+
+  $("logout").addEventListener("click", () => { forget(); status("Anahtar bu cihazdan silindi."); });
+
+  buildFields();
+  if (token) start(); else $("login").hidden = false;
+</script>
+</body>
+</html>
